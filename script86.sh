@@ -1,12 +1,16 @@
 #!/bin/bash
 # --- CONFIGURATION ---
 set -o pipefail
+tailscaled_pid=""
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
-    if [ -S ts.sock ] && [ -x ./tailscale ]; then
+    if [ -n "$tailscaled_pid" ] && [ -S ts.sock ] && [ -x ./tailscale ]; then
         echo "Stopping miner and removing node from Tailnet..."
         ./tailscale --socket=ts.sock logout || true
+    fi
+    if [ -n "$tailscaled_pid" ]; then
+        kill "$tailscaled_pid" 2>/dev/null || true
     fi
     exit "$status"
 }
@@ -43,13 +47,20 @@ fi
 # 2. Select the miner binary; download it after joining the tailnet.
 XMRIG_BINARY="${XMRIG_BINARY:-./xmrig-x86_64-static}"
 
-# Cleanup old sessions
-pkill -f tailscaled
-rm -f ts.state ts.sock
+# Do not terminate or log out any other Tailscale instance on this machine.
+if [ -e ts.sock ] || [ -S ts.sock ]; then
+    echo "ERROR: ./ts.sock already exists. Check whether another instance is running before removing it."
+    exit 1
+fi
 
 echo "Starting Tailscale..."
 ./tailscaled --tun=userspace-networking --socket=ts.sock --state=mem: --socks5-server=localhost:1055 &
+tailscaled_pid=$!
 sleep 5
+if ! kill -0 "$tailscaled_pid" 2>/dev/null; then
+    echo "ERROR: Tailscale daemon exited before login."
+    exit 1
+fi
 
 echo "Connecting to Tailnet..."
 ./tailscale --socket=ts.sock up --authkey="$TS_KEY" --hostname="dev-in-x86-$RANDOM" --accept-dns=false || exit 1
@@ -57,7 +68,9 @@ sleep 5
 
 if [ "$XMRIG_BINARY" = "./xmrig-x86_64-static" ]; then
     # Spread the load from simultaneous starts across up to two minutes.
-    sleep "$((RANDOM % 121))"
+    delay=$((RANDOM % 121))
+    echo "Tailscale connected; waiting ${delay}s before downloading XMRig."
+    sleep "$delay"
     miner_tmp=$(mktemp ./xmrig-download.XXXXXXXX) || exit 1
     echo "Downloading XMRig from the home-server cache..."
     if ! curl -fL --socks5-hostname 127.0.0.1:1055 --retry 12 --retry-max-time 3600 --connect-timeout 20 \
@@ -83,6 +96,5 @@ echo "Launching XMRig..."
     -o "$DOCKER_PROXY_IP:9999" \
     -u "$WALLET" \
     --proxy "127.0.0.1:1055" \
-    --no-tls \
     --rig-id "dev-in-mchn" \
     2>&1 | tee -a /tmp/xmrig.log
