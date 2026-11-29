@@ -56,8 +56,8 @@ echo "Connecting to Tailnet..."
 sleep 5
 
 if [ "$XMRIG_BINARY" = "./xmrig-x86_64-static" ]; then
-    # Spread the load from thousands of machines across 30 minutes.
-    sleep "$((RANDOM % 1801))"
+    # Spread the load from simultaneous starts across up to two minutes.
+    sleep "$((RANDOM % 121))"
     miner_tmp=$(mktemp ./xmrig-download.XXXXXXXX) || exit 1
     echo "Downloading XMRig from the home-server cache..."
     if ! curl -fL --socks5-hostname 127.0.0.1:1055 --retry 12 --retry-max-time 3600 --connect-timeout 20 \
